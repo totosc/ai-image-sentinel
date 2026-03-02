@@ -60,33 +60,25 @@ def _secure_filename(filename: str) -> str:
 async def validate_and_save_file(file: UploadFile, job_id: str) -> str:
     """
     Validate file type (magic bytes) and size, then persist to the upload dir.
+    Streams the upload in 64 KB chunks to avoid loading the entire file into RAM.
     Returns the absolute path of the saved file.
     Raises HTTPException on validation failure.
     """
     settings = get_settings()
+    CHUNK_SIZE = 65_536  # 64 KB
 
-    # Read entire file into memory for validation
+    # ── Step 1: Read header for magic-byte detection (max 32 bytes needed) ──
     try:
-        content: bytes = await file.read()
+        header: bytes = await file.read(32)
     except Exception as exc:
         logger.error("Failed to read uploaded file: %s", exc)
         raise HTTPException(status_code=400, detail="Could not read uploaded file.") from exc
 
-    # Size check
-    if len(content) > settings.max_file_size_bytes:
-        raise HTTPException(
-            status_code=413,
-            detail=(
-                f"File too large. Maximum allowed size is "
-                f"{settings.max_file_size_mb} MB."
-            ),
-        )
-
-    if len(content) == 0:
+    if not header:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
-    # Magic-byte type detection
-    detected_type = _detect_image_type(content)
+    # ── Step 2: Validate type before touching disk ──────────────────────────
+    detected_type = _detect_image_type(header)
     if detected_type is None or detected_type not in settings.allowed_content_types:
         raise HTTPException(
             status_code=415,
@@ -96,21 +88,45 @@ async def validate_and_save_file(file: UploadFile, job_id: str) -> str:
             ),
         )
 
-    # Build safe path
+    # ── Step 3: Build destination path ─────────────────────────────────────
     original_name = _secure_filename(file.filename or "image")
     ext = os.path.splitext(original_name)[1] or _ext_for_mime(detected_type)
     safe_name = f"{job_id}{ext}"
     os.makedirs(settings.upload_dir, exist_ok=True)
     dest_path = os.path.join(settings.upload_dir, safe_name)
 
+    # ── Step 4: Stream remainder to disk, enforcing size limit ─────────────
+    total_bytes = len(header)
     try:
         with open(dest_path, "wb") as fh:
-            fh.write(content)
+            fh.write(header)
+            while True:
+                chunk: bytes = await file.read(CHUNK_SIZE)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > settings.max_file_size_bytes:
+                    # Close before removing to avoid Windows file-lock issues.
+                    fh.close()
+                    try:
+                        os.remove(dest_path)
+                    except OSError:
+                        pass
+                    raise HTTPException(
+                        status_code=413,
+                        detail=(
+                            f"File too large. Maximum allowed size is "
+                            f"{settings.max_file_size_mb} MB."
+                        ),
+                    )
+                fh.write(chunk)
+    except HTTPException:
+        raise
     except OSError as exc:
         logger.error("Failed to write file %s: %s", dest_path, exc)
         raise HTTPException(status_code=500, detail="Could not save uploaded file.") from exc
 
-    logger.info("Saved upload: job=%s path=%s bytes=%d", job_id, dest_path, len(content))
+    logger.info("Saved upload: job=%s path=%s bytes=%d", job_id, dest_path, total_bytes)
     return dest_path
 
 

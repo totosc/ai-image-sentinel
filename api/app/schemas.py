@@ -26,3 +26,4 @@ class HealthResponse(BaseModel):
     status: str
     redis: str
     version: str = "1.0.0"
+    queue_depth: Optional[int] = None

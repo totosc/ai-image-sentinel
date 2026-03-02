@@ -13,6 +13,7 @@ import sys
 from datetime import datetime, timezone
 
 import redis
+from celery.exceptions import SoftTimeLimitExceeded
 
 from worker.captioner import generate_caption
 from worker.celery_app import celery_app
@@ -45,8 +46,12 @@ def _update_job(r: redis.Redis, job_id: str, **fields: str) -> None:
     r.expire(key, JOB_TTL_SECONDS)
 
 
+# Module-level connection pool — created once per worker process.
+_redis_pool = redis.ConnectionPool.from_url(REDIS_URL, decode_responses=True)
+
+
 def _get_redis() -> redis.Redis:
-    return redis.from_url(REDIS_URL, decode_responses=True)
+    return redis.Redis(connection_pool=_redis_pool)
 
 
 # ── Task ───────────────────────────────────────────────────────────────────────
@@ -88,6 +93,17 @@ def process_image(self, *, job_id: str, file_path: str) -> dict:
         _update_job(r, job_id, status="DONE", caption=caption, error="")
         logger.info("DONE   job_id=%s  caption='%s'", job_id, caption)
         return {"job_id": job_id, "status": "DONE", "caption": caption}
+
+    except SoftTimeLimitExceeded:
+        # Treat timeout as permanent failure — retrying a timed-out task would
+        # just time out again. Mark FAILED and let Celery record the outcome.
+        error_msg = f"SoftTimeLimitExceeded: task exceeded {TASK_SOFT_TIME_LIMIT}s"
+        logger.error("TIMEOUT  job_id=%s  error=%s", job_id, error_msg)
+        try:
+            _update_job(r, job_id, status="FAILED", error=error_msg, caption="")
+        except redis.RedisError:
+            logger.error("Could not update job %s to FAILED after timeout", job_id)
+        raise
 
     except Exception as exc:
         retry_count = self.request.retries

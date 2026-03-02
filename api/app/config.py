@@ -3,6 +3,9 @@ Centralised configuration via environment variables.
 All settings have safe defaults for local development.
 """
 from functools import lru_cache
+from typing import Any
+
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,11 +23,21 @@ class Settings(BaseSettings):
     rate_limit_upload: str = "10/minute"
     rate_limit_status: str = "60/minute"
 
+    # CORS — set CORS_ORIGINS="http://a.com,http://b.com" in .env for production
+    cors_origins: list[str] = ["*"]
+
     # Logging
     log_level: str = "INFO"
     app_env: str = "production"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _parse_cors_origins(cls, v: Any) -> list[str]:
+        if isinstance(v, str):
+            return [origin.strip() for origin in v.split(",") if origin.strip()]
+        return v
 
     @property
     def max_file_size_bytes(self) -> int:

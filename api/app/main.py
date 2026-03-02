@@ -8,6 +8,8 @@ Endpoints:
 """
 import logging
 import sys
+import time
+import uuid as uuid_mod
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
@@ -60,17 +62,39 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],   # Tighten in production (list specific origins)
+    allow_origins=settings.cors_origins,
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
 
+@app.middleware("http")
+async def log_request_timing(request: Request, call_next):
+    start = time.monotonic()
+    response = await call_next(request)
+    duration_ms = (time.monotonic() - start) * 1000
+    logger.info(
+        "REQUEST  %s %s  status=%d  %.1fms",
+        request.method,
+        request.url.path,
+        response.status_code,
+        duration_ms,
+    )
+    return response
+
+
 # ── Exception handlers ─────────────────────────────────────────────────────────
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    logger.exception("Unhandled exception for %s %s", request.method, request.url)
-    return JSONResponse(status_code=500, content={"detail": "Internal server error."})
+    error_id = str(uuid_mod.uuid4())
+    logger.exception(
+        "Unhandled exception error_id=%s for %s %s",
+        error_id, request.method, request.url,
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error.", "error_id": error_id},
+    )
 
 
 # ── Routes ─────────────────────────────────────────────────────────────────────
@@ -79,9 +103,16 @@ async def global_exception_handler(request: Request, exc: Exception):
 def health(request: Request):
     """Liveness + readiness probe."""
     redis_ok = ping_redis()
+    queue_depth = None
+    if redis_ok:
+        try:
+            queue_depth = get_redis_client().llen("celery")
+        except Exception:
+            pass
     return HealthResponse(
         status="ok" if redis_ok else "degraded",
         redis="ok" if redis_ok else "unreachable",
+        queue_depth=queue_depth,
     )
 
 
@@ -124,6 +155,11 @@ def get_job_status(request: Request, job_id: str):
     Poll this endpoint until status is DONE or FAILED.
     Recommended polling interval: 2 s with exponential back-off.
     """
+    try:
+        uuid_mod.UUID(job_id, version=4)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid job_id: must be a UUID4.")
+
     redis_client = get_redis_client()
     job_store = JobStore(redis_client)
     job = job_store.get_job(job_id)
