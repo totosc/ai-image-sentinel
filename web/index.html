@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Image Sentinel</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --surface2: #22263a;
+      --accent: #6c8fff;
+      --accent-dim: #3a4f9a;
+      --success: #4ade80;
+      --warning: #facc15;
+      --error: #f87171;
+      --text: #e2e8f0;
+      --muted: #64748b;
+      --border: #2d3248;
+      --radius: 12px;
+      --font: 'Segoe UI', system-ui, sans-serif;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 40px 16px;
+    }
+
+    .container { width: 100%; max-width: 680px; }
+
+    /* ── Header ── */
+    header { text-align: center; margin-bottom: 40px; }
+    header h1 { font-size: 2rem; font-weight: 700; letter-spacing: -0.5px; }
+    header h1 span { color: var(--accent); }
+    header p { color: var(--muted); margin-top: 8px; font-size: 0.95rem; }
+
+    /* ── Card ── */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px;
+      margin-bottom: 24px;
+    }
+    .card h2 { font-size: 1rem; font-weight: 600; margin-bottom: 18px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+
+    /* ── Drop zone ── */
+    #drop-zone {
+      border: 2px dashed var(--border);
+      border-radius: 8px;
+      padding: 40px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    #drop-zone:hover, #drop-zone.drag-over {
+      border-color: var(--accent);
+      background: rgba(108, 143, 255, 0.06);
+    }
+    #drop-zone svg { width: 48px; height: 48px; stroke: var(--muted); margin-bottom: 12px; }
+    #drop-zone p { color: var(--muted); font-size: 0.9rem; }
+    #drop-zone strong { color: var(--accent); }
+    #file-input { display: none; }
+
+    /* ── Preview ── */
+    #preview-wrap { display: none; text-align: center; margin-top: 16px; }
+    #preview-wrap img { max-height: 220px; max-width: 100%; border-radius: 8px; object-fit: contain; }
+    #preview-name { font-size: 0.82rem; color: var(--muted); margin-top: 8px; }
+
+    /* ── Button ── */
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: var(--accent); color: #fff;
+      border: none; border-radius: 8px;
+      padding: 10px 24px; font-size: 0.95rem; font-weight: 600;
+      cursor: pointer; transition: background 0.2s, opacity 0.2s;
+      margin-top: 18px; width: 100%; justify-content: center;
+    }
+    .btn:hover { background: #7fa0ff; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-sm { padding: 6px 16px; font-size: 0.82rem; width: auto; margin-top: 0; }
+
+    /* ── Status panel ── */
+    #status-panel { display: none; }
+
+    .badge {
+      display: inline-block;
+      padding: 3px 10px; border-radius: 99px; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.04em;
+    }
+    .badge-pending  { background: rgba(250,204,21,0.15);  color: var(--warning); }
+    .badge-processing { background: rgba(108,143,255,0.15); color: var(--accent); }
+    .badge-done     { background: rgba(74,222,128,0.15);  color: var(--success); }
+    .badge-failed   { background: rgba(248,113,113,0.15); color: var(--error); }
+
+    .status-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+    .job-id { font-family: monospace; font-size: 0.82rem; color: var(--muted); word-break: break-all; }
+
+    /* ── Progress bar ── */
+    .progress-track {
+      height: 4px; background: var(--surface2); border-radius: 99px; overflow: hidden; margin-bottom: 18px;
+    }
+    .progress-bar {
+      height: 100%; background: var(--accent); border-radius: 99px;
+      transition: width 0.6s ease;
+      animation: none;
+    }
+    .progress-bar.indeterminate {
+      width: 40% !important;
+      animation: slide 1.4s infinite ease-in-out;
+    }
+    @keyframes slide {
+      0%   { transform: translateX(-100%); }
+      100% { transform: translateX(350%); }
+    }
+
+    /* ── Caption result ── */
+    #result-box {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      margin-top: 4px;
+      display: none;
+    }
+    #result-box p { color: var(--text); font-size: 1rem; line-height: 1.6; }
+    #result-box.error-box { border-color: var(--error); }
+    #result-box.error-box p { color: var(--error); font-size: 0.9rem; }
+
+    /* ── Meta line ── */
+    .meta { font-size: 0.78rem; color: var(--muted); margin-top: 10px; }
+
+    /* ── Reset link ── */
+    #reset-btn { display: none; }
+
+    /* ── Toast ── */
+    #toast {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+      background: var(--surface2); border: 1px solid var(--border);
+      color: var(--text); padding: 10px 20px;
+      border-radius: 8px; font-size: 0.88rem;
+      opacity: 0; transition: opacity 0.3s; pointer-events: none;
+      z-index: 99;
+    }
+    #toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+
+<div class="container">
+
+  <!-- Header -->
+  <header>
+    <h1>AI Image <span>Sentinel</span></h1>
+    <p>Upload an image → AI generates a caption → results in seconds</p>
+  </header>
+
+  <!-- Upload card -->
+  <div class="card" id="upload-card">
+    <h2>Upload Image</h2>
+
+    <div id="drop-zone" role="button" aria-label="Click or drag image here" tabindex="0">
+      <!-- Upload icon -->
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 16V4m0 0L8 8m4-4 4 4"/>
+        <rect x="2" y="14" width="20" height="8" rx="2"/>
+      </svg>
+      <p>Drag &amp; drop an image here, or <strong>click to browse</strong></p>
+      <p style="margin-top:6px;font-size:0.78rem;">JPEG · PNG · GIF · WebP · max 10 MB</p>
+    </div>
+
+    <input type="file" id="file-input" accept="image/jpeg,image/png,image/gif,image/webp" />
+
+    <div id="preview-wrap">
+      <img id="preview-img" src="" alt="Preview" />
+      <div id="preview-name"></div>
+    </div>
+
+    <button class="btn" id="upload-btn" disabled>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <polyline points="17 8 12 3 7 8"/>
+        <line x1="12" y1="3" x2="12" y2="15"/>
+      </svg>
+      Upload &amp; Analyse
+    </button>
+  </div>
+
+  <!-- Status card -->
+  <div class="card" id="status-panel">
+    <div class="status-row">
+      <h2 style="margin-bottom:0">Job Status</h2>
+      <span id="status-badge" class="badge badge-pending">PENDING</span>
+    </div>
+
+    <div class="job-id" id="job-id-display">—</div>
+
+    <div class="progress-track" style="margin-top:14px;">
+      <div class="progress-bar indeterminate" id="progress-bar"></div>
+    </div>
+
+    <div id="result-box">
+      <p id="result-text"></p>
+    </div>
+
+    <div class="meta" id="meta-line"></div>
+
+    <button class="btn btn-sm" id="reset-btn" style="margin-top:18px;">
+      Process another image
+    </button>
+  </div>
+
+</div>
+
+<!-- Toast -->
+<div id="toast"></div>
+
+<script>
+  // ── Config ──────────────────────────────────────────────────────────────
+  // Requests go through nginx reverse proxy: /api/* → http://api:8000/*
+  const API = '/api';
+  const POLL_INTERVAL_MS  = 2000;   // initial poll every 2 s
+  const POLL_BACKOFF_MAX  = 10000;  // cap at 10 s
+  const POLL_BACKOFF_MULT = 1.3;    // multiply interval each step
+
+  // ── DOM refs ─────────────────────────────────────────────────────────────
+  const dropZone    = document.getElementById('drop-zone');
+  const fileInput   = document.getElementById('file-input');
+  const uploadBtn   = document.getElementById('upload-btn');
+  const previewWrap = document.getElementById('preview-wrap');
+  const previewImg  = document.getElementById('preview-img');
+  const previewName = document.getElementById('preview-name');
+
+  const uploadCard  = document.getElementById('upload-card');
+  const statusPanel = document.getElementById('status-panel');
+  const statusBadge = document.getElementById('status-badge');
+  const jobIdDisplay= document.getElementById('job-id-display');
+  const progressBar = document.getElementById('progress-bar');
+  const resultBox   = document.getElementById('result-box');
+  const resultText  = document.getElementById('result-text');
+  const metaLine    = document.getElementById('meta-line');
+  const resetBtn    = document.getElementById('reset-btn');
+  const toast       = document.getElementById('toast');
+
+  let selectedFile = null;
+  let pollTimer    = null;
+  let pollInterval = POLL_INTERVAL_MS;
+
+  // ── Toast helper ──────────────────────────────────────────────────────────
+  function showToast(msg, duration = 3000) {
+    toast.textContent = msg;
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), duration);
+  }
+
+  // ── File selection ────────────────────────────────────────────────────────
+  function handleFile(file) {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('Please select an image file.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('File exceeds 10 MB limit.');
+      return;
+    }
+    selectedFile = file;
+    uploadBtn.disabled = false;
+
+    // Preview
+    const reader = new FileReader();
+    reader.onload = e => {
+      previewImg.src = e.target.result;
+      previewName.textContent = `${file.name}  (${(file.size / 1024).toFixed(1)} KB)`;
+      previewWrap.style.display = 'block';
+    };
+    reader.readAsDataURL(file);
+  }
+
+  dropZone.addEventListener('click', () => fileInput.click());
+  dropZone.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') fileInput.click(); });
+  fileInput.addEventListener('change', () => handleFile(fileInput.files[0]));
+
+  dropZone.addEventListener('dragover',  e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+  dropZone.addEventListener('drop', e => {
+    e.preventDefault();
+    dropZone.classList.remove('drag-over');
+    handleFile(e.dataTransfer.files[0]);
+  });
+
+  // ── Upload ────────────────────────────────────────────────────────────────
+  uploadBtn.addEventListener('click', async () => {
+    if (!selectedFile) return;
+
+    uploadBtn.disabled = true;
+    uploadBtn.textContent = 'Uploading …';
+
+    const form = new FormData();
+    form.append('file', selectedFile);
+
+    try {
+      const res = await fetch(`${API}/upload`, { method: 'POST', body: form });
+
+      if (res.status === 429) {
+        showToast('Rate limit reached — please wait a moment.', 4000);
+        resetUploadBtn();
+        return;
+      }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || `HTTP ${res.status}`);
+      }
+
+      const data = await res.json();
+      startPolling(data.job_id);
+    } catch (err) {
+      showToast(`Upload failed: ${err.message}`);
+      resetUploadBtn();
+    }
+  });
+
+  function resetUploadBtn() {
+    uploadBtn.disabled = false;
+    uploadBtn.innerHTML = `
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+      </svg>Upload &amp; Analyse`;
+  }
+
+  // ── Polling ───────────────────────────────────────────────────────────────
+  function startPolling(jobId) {
+    uploadCard.style.display = 'none';
+    statusPanel.style.display = 'block';
+    jobIdDisplay.textContent = jobId;
+    statusBadge.className = 'badge badge-pending';
+    statusBadge.textContent = 'PENDING';
+    progressBar.className = 'progress-bar indeterminate';
+    resultBox.style.display = 'none';
+    resetBtn.style.display = 'none';
+    pollInterval = POLL_INTERVAL_MS;
+
+    poll(jobId);
+  }
+
+  async function poll(jobId) {
+    try {
+      const res = await fetch(`${API}/jobs/${jobId}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const job = await res.json();
+
+      updateStatusUI(job);
+
+      if (job.status === 'DONE' || job.status === 'FAILED') {
+        clearTimeout(pollTimer);
+        return;
+      }
+
+      // Back-off
+      pollInterval = Math.min(pollInterval * POLL_BACKOFF_MULT, POLL_BACKOFF_MAX);
+      pollTimer = setTimeout(() => poll(jobId), pollInterval);
+    } catch (err) {
+      showToast(`Polling error: ${err.message}`);
+      pollTimer = setTimeout(() => poll(jobId), 5000);
+    }
+  }
+
+  function updateStatusUI(job) {
+    const s = job.status;
+
+    // Badge
+    statusBadge.textContent = s;
+    statusBadge.className   = `badge badge-${s.toLowerCase()}`;
+
+    // Progress bar
+    if (s === 'DONE' || s === 'FAILED') {
+      progressBar.className = 'progress-bar';
+      progressBar.style.width = s === 'DONE' ? '100%' : '60%';
+      progressBar.style.background = s === 'DONE' ? 'var(--success)' : 'var(--error)';
+    }
+
+    // Result
+    if (s === 'DONE') {
+      resultBox.className = 'result-box';
+      resultBox.style.display = 'block';
+      resultText.textContent = job.caption || '(no caption returned)';
+    } else if (s === 'FAILED') {
+      resultBox.className = 'result-box error-box';
+      resultBox.style.display = 'block';
+      resultText.textContent = job.error || 'Unknown error occurred.';
+    }
+
+    // Meta
+    if (job.updated_at) {
+      const ts = new Date(job.updated_at).toLocaleTimeString();
+      metaLine.textContent = `Last updated: ${ts}  ·  File: ${job.filename || '—'}`;
+    }
+
+    // Show reset button when terminal
+    if (s === 'DONE' || s === 'FAILED') {
+      resetBtn.style.display = 'inline-flex';
+    }
+  }
+
+  // ── Reset ─────────────────────────────────────────────────────────────────
+  resetBtn.addEventListener('click', () => {
+    clearTimeout(pollTimer);
+    selectedFile = null;
+    fileInput.value = '';
+    previewWrap.style.display = 'none';
+    previewImg.src = '';
+    uploadBtn.disabled = true;
+    resetUploadBtn();
+    statusPanel.style.display = 'none';
+    uploadCard.style.display = 'block';
+  });
+</script>
+</body>
+</html>

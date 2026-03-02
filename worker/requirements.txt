@@ -1,0 +1,16 @@
+# Task queue
+celery==5.3.6
+
+# Redis client (broker + job store)
+redis==5.0.1
+
+# Image processing
+Pillow==10.2.0
+
+# Pin NumPy to 1.x — torch 2.2.0 was compiled against NumPy 1.x and crashes with 2.x
+numpy<2
+
+# AI captioning (torch installed separately in Dockerfile for CPU-only build)
+transformers==4.38.1
+accelerate==0.27.2
+sentencepiece==0.2.0
